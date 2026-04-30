@@ -1,17 +1,39 @@
-# Health Facilities Sync
+# Garissa Health Facilities to ArcGIS Sync
 
-A Node.js script to synchronize health facility data from the Kenya Master Health Facility Registry (KMHFR) API to an ArcGIS Feature Layer.
+A Node.js script that synchronizes health facility data from the Kenya Master Health Facility Registry (KMHFR) API to an ArcGIS Enterprise Feature Layer.
 
-## Description
+## Overview
 
-This script performs the following operations:
+This script automates the end-to-end process of fetching all health facilities in Garissa County from the KMHFR API and pushing them as features to an ArcGIS Enterprise Feature Layer. It intelligently handles pagination, concurrent requests, error recovery, and batch uploads.
 
-1. Reads facility records from a local JSON file (`garissa.json`)
-2. Fetches detailed facility information from the KMHFR API
-3. Maps the data to ArcGIS feature format with point geometry
-4. Pushes the features to a specified ArcGIS Feature Layer
+## What the Script Does
 
-The script handles concurrency, rate limiting, and error recovery to ensure reliable data synchronization.
+**STEP 1 — Fetch Facility List from KMHFR**
+- Retrieves all facilities for Garissa County from the KMHFR API
+- Handles pagination automatically (30 records per page, ~284 total facilities)
+
+**STEP 2 — Fetch Full Facility Details**
+- For each facility ID, fetches complete detail records including:
+  - Geographic coordinates (lat/long)
+  - Facility type and operational status
+  - Number of beds/cots
+  - Services offered
+  - Contact information
+  - County, sub-county, ward, and constituency information
+- Uses concurrency control to avoid API rate limiting (default: 5 concurrent requests)
+- Automatically skips facilities without valid coordinates
+
+**STEP 3 — Transform to ArcGIS Features**
+- Converts each facility into an ArcGIS Feature with:
+  - Point geometry (lon, lat)
+  - Flat attribute table with all facility details
+
+**STEP 4 — Authenticate with ArcGIS Enterprise**
+- Obtains a short-lived token using provided credentials
+
+**STEP 5 — Push Features to ArcGIS**
+- Uploads features in batches of 100 (optimal ArcGIS batch size)
+- Includes retry logic for failed uploads
 
 ## Installation
 
@@ -23,62 +45,69 @@ The script handles concurrency, rate limiting, and error recovery to ensure reli
 
 ## Dependencies
 
-- `axios`: For making HTTP requests to the KMHFR API
-- `node-fetch`: For posting data to the ArcGIS REST API
-
-## Usage
-
-1. Prepare your facility data in JSON format (see `garissa.json` for example structure)
-2. Update the configuration constants in `index.js` if needed:
-   - `FACILITIES_JSON_PATH`: Path to your JSON file
-   - `KMHFR_BASE_URL`: KMHFR API base URL
-   - `FEATURE_LAYER_URL`: Your ArcGIS Feature Layer URL
-   - `CONCURRENCY`: Number of concurrent requests
-   - `BATCH_DELAY_MS`: Delay between batches to avoid rate limiting
-
-3. Run the script:
-   ```bash
-   node index.js
-   ```
+- **axios** (`^1.15.2`): HTTP client for making requests to the KMHFR API
+- **dotenv** (`^17.4.2`): Loads environment variables from a `.env` file
+- **node-fetch** (`^3.3.2`): Provides the Fetch API for posting to ArcGIS REST endpoints
 
 ## Configuration
 
-The script uses the following configuration variables (defined at the top of `index.js`):
+Edit the `CONFIG` object at the top of `sync_health_facilities.js`:
 
-- **FACILITIES_JSON_PATH**: Path to the JSON file containing facility records
-- **KMHFR_BASE_URL**: Base URL for the KMHFR API
-- **FEATURE_LAYER_URL**: URL of the ArcGIS Feature Layer to update
-- **CONCURRENCY**: Number of facilities to process concurrently (default: 5)
-- **BATCH_DELAY_MS**: Delay in milliseconds between batches (default: 500)
+### KMHFR API Configuration
+- **KMHFR_BASE_URL**: Base URL for KMHFR API (default: `https://api.kmhfr.health.go.ke/api/facilities/facilities/`)
+- **GARISSA_COUNTY_ID**: Garissa County's UUID in KMHFR (`4c6396a2-b23a-436a-a457-50e29a7eec6f`)
+- **LISTING_FIELDS**: Fields to retrieve from listing endpoint
 
-## Input Data Format
+### ArcGIS Enterprise Configuration
+- **ARCGIS_PORTAL_URL**: Your ArcGIS Enterprise portal base URL
+- **ARCGIS_USERNAME**: Your ArcGIS username (use environment variable `ARCGIS_USER` in production)
+- **ARCGIS_PASSWORD**: Your ArcGIS password (use environment variable `ARCGIS_PASS` in production)
+- **FEATURE_LAYER_URL**: Complete REST endpoint URL of your Feature Layer (e.g., `https://development.esriea.com/server/rest/services/Hosted/Health_Facilities/FeatureServer/0`)
 
-The input JSON file should contain an array of facility objects with at least a `code` field. Example:
+### Performance Tuning
+- **CONCURRENCY**: Number of concurrent detail requests (default: 5, safe range: 5-10)
+- **BATCH_DELAY_MS**: Milliseconds to wait between batches (default: 600)
+- **ARCGIS_CHUNK_SIZE**: Number of features per ArcGIS upload batch (default: 100)
 
-```json
-[
-  {
-    "code": 22719,
-    "name": "Example Facility",
-    ...
-  }
-]
+## Environment Variables
+
+Create a `.env` file in the project root with your credentials:
+
+```
+ARCGIS_USER=your_username
+ARCGIS_PASS=your_password
+```
+
+This keeps sensitive credentials out of your source code.
+
+## Usage
+
+Run the script:
+```bash
+node sync_health_facilities.js
 ```
 
 ## Output
 
-The script will:
+The script generates the following files:
 
-- Log progress for each facility being processed
-- Display a summary of successful additions, skips, and failures
-- Report any errors encountered during the sync process
+- **garissa_facilities_raw.json**: Raw JSON data from KMHFR API (useful for debugging or retrying without re-fetching)
+- **garissa_facilities_failed.json**: List of facilities that failed to upload (for troubleshooting and retry)
+- **Console logs**: Real-time progress updates for each step
 
 ## Error Handling
 
-- Facilities without valid coordinates are skipped
-- Failed API requests are retried up to 3 times
-- ArcGIS upload errors are logged with details
+- Facilities without valid coordinates are automatically skipped
+- Failed API requests are retried up to 3 times with exponential backoff
+- Batch uploads to ArcGIS include retry logic
 - The script continues processing even if individual facilities fail
+- Failed facilities are saved for manual review and retry
+
+## Requirements
+
+- Node.js v18 or higher
+- Valid ArcGIS Enterprise credentials with Feature Layer write access
+- Internet access to both KMHFR API and ArcGIS Enterprise
 
 ## License
 
